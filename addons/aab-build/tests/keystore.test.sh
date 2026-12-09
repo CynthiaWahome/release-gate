@@ -57,7 +57,10 @@ run_script "$out" "$good_b64" "$PASSWORD" "$ALIAS_NAME" "$good_sha1"; code=$?
 expect "exits 0 when the fingerprint matches" "[[ $code -eq 0 ]]"
 expect "writes the keystore file" "[[ -s '$out' ]]"
 expect "the written file is byte-identical to the original" "cmp -s '$out' '$work/good.jks'"
-expect "the keystore is readable only by its owner" "[[ \"\$(stat -f %Lp '$out' 2>/dev/null || stat -c %a '$out')\" == 600 ]]"
+# Linux (GNU) stat takes -c; macOS (BSD) stat takes -f. Try the GNU form first:
+# on Linux, "stat -f" means "describe the filesystem", which prints a block of
+# text before failing, so trying it first would corrupt the captured mode.
+expect "the keystore is readable only by its owner" "[[ \"\$(stat -c %a '$out' 2>/dev/null || stat -f %Lp '$out')\" == 600 ]]"
 expect "never prints the password" "! grep -q '$PASSWORD' '$work/stdout' '$work/stderr'"
 
 lower="$(tr '[:upper:]' '[:lower:]' <<< "$good_sha1" | tr -d ':')"
