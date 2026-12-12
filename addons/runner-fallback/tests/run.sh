@@ -50,6 +50,22 @@ expect "does not honour an exemption comment that is too far away" "[[ $code -eq
 run_on six good.yml bad-literal.yml; code=$?
 expect "fails if any one file in the folder is bad" "[[ $code -eq 1 ]]"
 
+run_on seven good-heredoc.yml;     code=$?
+expect "ignores runs-on text inside a run: | script" "[[ $code -eq 0 ]]"
+
+run_on eight bad-comment-token.yml; code=$?
+expect "fails when vars.RUNNER_OS appears only in a comment" "[[ $code -eq 1 ]]"
+
+run_on nine bad-no-fallback.yml;   code=$?
+expect "fails when the variable has no fallback" "[[ $code -eq 1 ]]"
+
+run_on ten bad-quoted-key.yml;     code=$?
+expect "fails on a hard-coded runner under a quoted runs-on key" "[[ $code -eq 1 ]]"
+
+run_on eleven bad-fake-exempt.yml; code=$?
+expect "does not treat quoted text that contains the marker as an exemption" "[[ $code -eq 1 ]]"
+expect "names the line of the unexempted runner" "grep -q 'bad-fake-exempt.yml,line=6' '$work/out'"
+
 empty="$work/empty"; mkdir -p "$empty"
 "$check" "$empty" > /dev/null 2>&1
 expect "fails when there are no workflow files" "[[ $? -eq 2 ]]"

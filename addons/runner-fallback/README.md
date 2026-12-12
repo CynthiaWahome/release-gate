@@ -54,6 +54,10 @@ With the variable unset, nothing changes except the runner label, and it is the 
 
 A job that uses a list of labels, a matrix, or any other `runs-on` value fails the check unless it is marked exempt. That is deliberate: it makes you decide.
 
+The `runs-on` value must be exactly `${{ vars.RUNNER_OS || '<hosted runner>' }}`. The variable alone does not pass, because an unset variable becomes an empty runner, not a hosted one. The marker only counts as a YAML comment: on the same line, or alone on the line above. The same words inside a quoted value, such as a job `name`, do not count.
+
+The check is a line scan, not a YAML parser. It reads quoted keys (`"runs-on":`), skips the contents of `run: |` and `run: >` blocks, and ignores a trailing comment. A workflow written in an unusual YAML style (for example a flow mapping on one line) can still slip past it, so treat it as a guard against drift, not a proof.
+
 ## How it was tested
 
 The guard script against sample workflows, with the real script:
@@ -62,7 +66,7 @@ The guard script against sample workflows, with the real script:
 addons/runner-fallback/tests/run.sh
 ```
 
-The tests check that a workflow using the fallback passes, that a hard-coded runner or a label list fails and names the file and line, that an exemption works on the same line or the line above, that a comment further away does not count, and that a missing folder or empty folder is an error. I also broke the check on purpose and confirmed the tests fail.
+The tests check that a workflow using the fallback passes, that a hard-coded runner or a label list fails and names the file and line, that an exemption works on the same line or the line above, that a comment further away does not count, that text inside a `run: |` script is ignored, that a variable with no fallback, a variable named only in a comment, a quoted `"runs-on"` key, and the marker inside a quoted job name all fail, and that a missing folder or empty folder is an error. I also broke the check on purpose and confirmed the tests fail.
 
 **Not tested:** how GitHub evaluates the expression. This repository has no runner variable set, and the tests do not run GitHub Actions. Confirm once by running a workflow with the variable unset and again with it set to a runner you have.
 

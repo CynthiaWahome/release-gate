@@ -1,0 +1,7 @@
+name: bad-comment-token
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest # vars.RUNNER_OS
+    steps:
+      - run: echo hi
