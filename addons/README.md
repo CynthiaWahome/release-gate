@@ -11,7 +11,7 @@ Optional pieces that sit on top of the core gate. The core (the three release wo
 3. **Credentials stay in the publish workflow.** Store and signing secrets may only be referenced from `_publish.yml`, as the core already requires. An add-on that needs a secret says so in its README and manifest.
 4. **No app names.** Package IDs, bucket names and URLs are inputs, never hard-coded.
 5. **The publish trigger never changes.** An add-on must not add a trigger to `_publish.yml`. The trigger guard fails the build if one appears.
-6. **Honest about testing.** Each README states whether the add-on has only been tested against a fake or against the real service.
+6. **Honest about testing.** Each README states where the add-on came from, whether this copy has only been tested against a fake or against the real service, and what is new compared with the source.
 
 ## Layout
 
@@ -56,6 +56,10 @@ Prefer `copies` over `patches`. A patch means editing a file you may have custom
 | [`aab-build`](aab-build/README.md) | Build a signed Android App Bundle | experimental |
 | [`play-upload`](play-upload/README.md) | Upload the bundle to Google Play | experimental |
 | [`build-number-sync`](build-number-sync/README.md) | Report the released version to a backend endpoint, if one is configured | experimental |
+
+## Where these came from
+
+The add-ons were extracted from a live Android release pipeline, a React Native (Expo) app that shipped to Google Play through the gate this template is built on. That pipeline is the reference for behaviour. The copies here are rewrites that take out anything specific to one app, so the `tested` field in each manifest describes **this copy**: `fake` means it has only run against stand-ins, even though the pipeline it came from ran live. Each README lists what is new compared with the source and has not run live.
 
 ## Testing
 

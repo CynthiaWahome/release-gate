@@ -68,7 +68,9 @@ addons/runner-fallback/tests/run.sh
 
 The tests check that a workflow using the fallback passes, that a hard-coded runner or a label list fails and names the file and line, that an exemption works on the same line or the line above, that a comment further away does not count, that text inside a `run: |` script is ignored, that a variable with no fallback, a variable named only in a comment, a quoted `"runs-on"` key, and the marker inside a quoted job name all fail, and that a missing folder or empty folder is an error. I also broke the check on purpose and confirmed the tests fail.
 
-**Not tested:** how GitHub evaluates the expression. This repository has no runner variable set, and the tests do not run GitHub Actions. Confirm once by running a workflow with the variable unset and again with it set to a runner you have.
+**Where it comes from:** the expression `${{ vars.RUNNER_OS || 'ubuntu-latest' }}` is the one a live Android release pipeline used for its publish job. The check script is new in this template and has only run against sample workflows.
+
+**Not tested here:** how GitHub evaluates the expression in this repository. It has no runner variable set, and the tests do not run GitHub Actions. Confirm once by running a workflow with the variable unset and again with it set to a runner you have.
 
 ## Why it exists
 

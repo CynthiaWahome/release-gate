@@ -69,7 +69,13 @@ node --test addons/build-number-sync/tests/build-number-sync.test.mjs
 
 The tests cover skip/no-op behavior, config validation, HTTPS enforcement, successful posts, retries on 5xx/network errors, no-retry on 4xx, WAF/challenge detection, a redirect that is refused and never followed (against the real local server), a response that never ends and one that never answers, the total time limit, errors that never contain a response body that echoes the key, trailing slashes kept, multi-endpoint failure reporting, header/payload delivery, and CLI behavior.
 
-**Not tested:** any real backend endpoint, authentication scheme beyond the configured header, or an end-to-end wired `_publish.yml` flow. Verify once against your real endpoint(s) before relying on it.
+**Where it comes from:** a live Android release pipeline that posted the released build number to its backend after the Play upload. This copy is a rewrite and has only run against a local test server.
+
+**New in this copy, never run against a real backend:** refusing redirects, the per-request and total time limits, and never printing a response body.
+
+**One difference that matters in this template:** in that pipeline the sync step was not marked non-fatal, so a backend failure would fail the job after the upload. Here the approval gate would then close the request and say the upload may have started, so the step must be `continue-on-error: true`, as the wiring shows. A test run on a copy of the gate confirmed both outcomes.
+
+**Before you rely on it:** verify once against your real endpoint or endpoints.
 
 ## Why it exists
 

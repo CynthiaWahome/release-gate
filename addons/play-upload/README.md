@@ -78,7 +78,11 @@ node --test addons/play-upload/tests/check-play-upload.test.mjs
 
 The tests cover disabled/opt-in gating, required-input and package/track/path validation, service-account JSON shape checks, no secret leakage on failure, and CLI behavior.
 
-**Not tested:** a real upload to Google Play, real service-account permissions, or an end-to-end wired `_publish.yml` run. Verify once in CI against a real app/track with valid credentials before relying on it.
+**Where it comes from:** a live Android release pipeline that uploaded to Google Play with the same action, `r0adkll/upload-google-play`, and passed the approved track in as `inputs.track`. The check script here is new in this template and has only run against fake inputs.
+
+**New in this copy, never run against real Play:** the check script, including track names with a prefix such as `wear:production`.
+
+**Before you rely on it:** verify once in CI against a real app and track with valid credentials, starting on the internal track.
 
 ## Why it exists
 

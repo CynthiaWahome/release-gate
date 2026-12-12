@@ -82,7 +82,11 @@ scripts/test-addons.sh
 
 `run.sh` runs `keystore.test.sh` (real `keytool` fingerprint checks; skipped if `keytool` is not installed) and `aab-build.test.mjs` (Node's built-in test runner). The Node tests cover version-code resolution, Gradle signing patching/idempotency/template-mismatch failures, and `build-aab` step ordering, env propagation, output naming, `GITHUB_OUTPUT`, required-input validation, safe-name checks, and failure handling — all without Expo, Gradle, JDK, Android SDK, network, or real credentials.
 
-**Not tested:** a real Expo prebuild/Gradle AAB build, real Android SDK/JDK/runner environments, real upload keystore material against Play, or the wired `_publish.yml` flow end to end. Run it once in your CI with a real project and confirm the produced AAB is accepted by Play before relying on it.
+**Where it comes from:** a build script from a live Android release pipeline that built signed bundles, with a real Expo prebuild and Gradle build, and shipped them to Google Play. This copy is a smaller, generic rewrite and has only run against a fake runner and real keystores made with `keytool`.
+
+**New in this copy, never run in a real build:** the check that the generated `versionCode` and `versionName` match the request, the keystore path resolved to an absolute one for Gradle, the keystore written to a private temporary file and moved into place, and finishing a half-patched signing file. The source pipeline's app-specific steps (env files, error-reporting setup, per-app secrets) are not part of this add-on.
+
+**Before you rely on it:** run it once in your CI with a real project and confirm Play accepts the bundle.
 
 ## Why it exists
 
