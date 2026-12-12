@@ -20,6 +20,7 @@ Publishing an app to a store must need two different, named people: one who requ
 
 1. A person starts it by hand and chooses an app and a track.
    It stops straight away, before writing anything, unless it was started from the default branch. The full ref is compared, so a tag with the same name does not count.
+   It also stops straight away if the run is a re-run (attempt 2 or later) or if the person who pressed the button is not the person the run is recorded under (`github.actor` against `github.triggering_actor`). A re-run keeps the original actor, so without this a second account could re-run someone else's request and get a request in their name.
 2. It checks both values against fixed lists. Anything else stops the run.
 3. It writes `release-requests/<id>.json` with `app`, `track`, `requested_by` (the person who started the run) and `requested_at`.
 4. It pushes that file on a new branch named `release-request/<id>`.
@@ -39,7 +40,7 @@ Runs when a review is submitted on any pull request. It continues only when **al
 7. Exactly one request file is found on the pull request.
 8. The request file has `app`, `track`, `requested_by`, and `commit`.
 9. Exactly one commit touches the request file, that commit is the PR's head commit, and it is based on the source commit recorded in the request file. The request commit is bound to the trusted source commit via its parent SHA, not via commit-author attribution. Commit author names or email are never used as producer authentication.
-10. The requester is read from the request run's record in the Actions API, not trusted from the file. The run id is the last part of the branch name. The run must be a manual run of `release-request.yml` on the default branch at the recorded source commit, and the person who started it must match `requested_by` in the file.
+10. The requester is read from the request run's record in the Actions API, not trusted from the file. The run id is the last part of the branch name. The run must be a manual run of `release-request.yml` on the default branch at the recorded source commit, and the person who started it must match `requested_by` in the file. The run must also be its first attempt, and the person who triggered it must be the same person as its actor. A run that was re-run, or started on someone's behalf, is not trusted: the request is closed as tampered. This also covers requests opened by a re-run before the request-time guard existed.
 11. The approved commit changes the request file and no other file.
 12. `app` and `track` are on the fixed lists, read from the default branch.
 13. The review carries a commit id, and it is the PR's exact head commit (`github.event.review.commit_id == HEAD_SHA`). A missing id fails. This prevents approvals submitted against older commits from releasing unreviewed changes.
@@ -94,6 +95,7 @@ How Publish tells the cases apart: its first step sets an output, `upload_reache
 - A request file that was modified after the PR was opened (the "fake requester" attack), caught by the single-request-file-commit, PR-head and parent-source-commit checks.
 - A force-pushed replacement of the request commit with a forged requester. The event log shows the force-push, and the requester comes from the request run record, not the file.
 - Extra files carried in the approved commit.
+- A re-run of a request run by a second account, which would name the original person as requester and let the re-runner approve alone.
 - Replay: a closed request cannot be approved, and a request whose branch was restored or whose pull request was reopened is refused and closed.
 
 ## Known limits
