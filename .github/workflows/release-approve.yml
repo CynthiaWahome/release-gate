@@ -144,6 +144,19 @@ jobs:
             || deny_tampered "the request run $run_id has no recorded actor."
           [[ "$(lower "$run_actor")" == "$(lower "$requested_by")" ]] \
             || deny_tampered "the request file names @$requested_by, but @$run_actor started the request run. The request file was replaced."
+          # A re-run keeps .actor as the original person but changes
+          # .triggering_actor to whoever pressed "Re-run", and reuses the same
+          # run id. A request opened by a re-run would otherwise name someone
+          # who never asked for it. Fail closed: any request tied to a run that
+          # was re-run, or started on someone's behalf, is not trusted.
+          run_attempt="$(jq -er '.run_attempt // empty' <<< "$run_json")" \
+            || deny_tampered "the request run $run_id has no recorded attempt number."
+          run_triggerer="$(jq -er '.triggering_actor.login // empty' <<< "$run_json")" \
+            || deny_tampered "the request run $run_id has no recorded triggering actor."
+          [[ "$run_attempt" == "1" ]] \
+            || deny_tampered "the request run $run_id was re-run (attempt $run_attempt). A request cannot be re-run: start a new request."
+          [[ "$(lower "$run_triggerer")" == "$(lower "$run_actor")" ]] \
+            || deny_tampered "@$run_triggerer started the request run on behalf of @$run_actor."
           requested_by="$run_actor"
 
           # Rule 11: the approved commit changes the request file and nothing else.

@@ -59,6 +59,22 @@ jobs:
           [[ "$FULL_REF" == "refs/heads/$DEFAULT_BRANCH" ]] \
             || { echo "::error::Run this workflow from the branch $DEFAULT_BRANCH, not $FULL_REF."; exit 1; }
 
+      # A re-run keeps github.actor as the person who started the original run,
+      # but github.triggering_actor is whoever pressed "Re-run". Without this
+      # check, a second account could re-run someone else's request and get a
+      # new request pull request that names that person as the requester, then
+      # approve it alone. A fresh request is always a new run.
+      - name: Refuse a re-run of a request
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          [[ "$RUN_ATTEMPT" == "1" ]] \
+            || { echo "::error::This is attempt $RUN_ATTEMPT of the run. A request cannot be re-run: start a new request instead."; exit 1; }
+          [[ "${ACTOR,,}" == "${TRIGGERING_ACTOR,,}" ]] \
+            || { echo "::error::@$TRIGGERING_ACTOR started this run on behalf of @$ACTOR. A request must be started by the person it names."; exit 1; }
+
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
