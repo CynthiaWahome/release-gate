@@ -91,6 +91,12 @@ export function parseConfig({ env = process.env } = {}) {
   if (key === undefined || key === null || String(key).trim() === "") {
     throw new Error("BUILD_NUMBER_SYNC_KEY is required when BUILD_NUMBER_SYNC_URLS is set.");
   }
+  // A header value with a line break or a null, or with a space or tab at either
+  // end, is rejected by fetch, and on some Node versions the error message
+  // includes the value. Refuse it here, before any request, and never print it.
+  if (/[\0\r\n]|^[ \t]|[ \t]$/.test(String(key))) {
+    throw new Error("BUILD_NUMBER_SYNC_KEY contains a line break or a null, or starts or ends with a space or tab. HTTP headers reject these. Remove them from the secret.");
+  }
 
   const header = String(env.BUILD_NUMBER_SYNC_KEY_HEADER ?? DEFAULT_HEADER).trim() || DEFAULT_HEADER;
   const attempts = Number(env.BUILD_NUMBER_SYNC_ATTEMPTS ?? 3);
@@ -129,6 +135,12 @@ function readBody(response, signal) {
       signal.removeEventListener("abort", onAbort);
     });
   });
+}
+
+// The key must never reach the job log, even inside an error from fetch.
+function hideKey(text, key) {
+  const value = String(key ?? "");
+  return value ? String(text).split(value).join("[key hidden]") : String(text);
 }
 
 function discard(response) {
@@ -175,7 +187,7 @@ export async function publishTo(url, config, {
     } catch (error) {
       lastError = signal.aborted
         ? `timed out after ${timeoutMs} ms`
-        : `network error: ${error.message}`;
+        : `network error: ${hideKey(error.message, config.key)}`;
       if (attempt < config.attempts) {
         await sleep(config.retryMs);
         continue;
@@ -204,6 +216,11 @@ export async function publishTo(url, config, {
       lastError = signal.aborted
         ? `HTTP ${response.status}, then timed out after ${timeoutMs} ms reading the response`
         : `HTTP ${response.status}, then the response could not be read`;
+      // A 4xx will not change on a second try, so it is never retried, even if
+      // its body stalls. Only a retryable status (5xx) goes round again.
+      if (response.status >= 400 && response.status < 500) {
+        return { ok: false, error: lastError };
+      }
       if (attempt < config.attempts) {
         await sleep(config.retryMs);
         continue;

@@ -92,6 +92,26 @@ test("parseConfig reads the time limits and rejects bad ones", () => {
   }
 });
 
+test("parseConfig rejects a key that HTTP headers reject, without printing it", () => {
+  const env = { BUILD_NUMBER_SYNC_URLS: "https://a.example", BUILD_NUMBER_SYNC_PAYLOAD: "{}" };
+  for (const key of ["KEYVALUE1\nKEYVALUE2", "KEYVALUE1\rKEYVALUE2", "KEYVALUE1\0KEYVALUE2", " KEYVALUE1", "KEYVALUE1 ", "\tKEYVALUE1", "KEYVALUE1\t"]) {
+    let message = "";
+    try { parseConfig({ env: { ...env, BUILD_NUMBER_SYNC_KEY: key } }); } catch (error) { message = error.message; }
+    assert.match(message, /BUILD_NUMBER_SYNC_KEY contains/, JSON.stringify(key));
+    assert.ok(!message.includes("KEYVALUE"), `the key was printed for ${JSON.stringify(key)}`);
+  }
+  // An ordinary key, with inner spaces, is fine.
+  assert.equal(parseConfig({ env: { ...env, BUILD_NUMBER_SYNC_KEY: "a b-c_d" } }).key, "a b-c_d");
+});
+
+test("a network error that echoes the key is printed with the key hidden", async () => {
+  const fetchImpl = async () => { throw new Error('Headers.append: "secret-key" is an invalid header value.'); };
+  const result = await publishTo("https://example.test", baseConfig({ attempts: 1 }), { fetchImpl, sleep: async () => {} });
+  assert.equal(result.ok, false);
+  assert.ok(!result.error.includes("secret-key"), result.error);
+  assert.match(result.error, /\[key hidden\]/);
+});
+
 test("parseConfig enforces https, valid JSON object payload, and key", () => {
   assert.throws(() => parseConfig({ env: { BUILD_NUMBER_SYNC_URLS: "http://a.test", BUILD_NUMBER_SYNC_PAYLOAD: "{}", BUILD_NUMBER_SYNC_KEY: "k" } }), /Refusing to send/);
   assert.throws(() => parseConfig({ env: { BUILD_NUMBER_SYNC_URLS: "not a url", BUILD_NUMBER_SYNC_PAYLOAD: "{}", BUILD_NUMBER_SYNC_KEY: "k" } }), /invalid URL/);
@@ -220,6 +240,28 @@ test("publishTo gives up on a response whose body never ends, and tries again", 
     assert.match(result.error, /timed out after 250 ms reading the response/);
     assert.equal(requests, 2, "a timeout is retried like a 5xx");
     assert.ok(took < 3000, `took ${took} ms`);
+  });
+  timers.forEach(clearInterval);
+});
+
+test("a 4xx whose body then stalls is not retried", async () => {
+  let requests = 0;
+  const timers = [];
+  await withServer((req, res) => {
+    requests += 1;
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(401);
+      res.write("x");
+      const timer = setInterval(() => res.write("x"), 20);
+      timers.push(timer);
+      res.on("close", () => clearInterval(timer));
+    });
+  }, async (url) => {
+    const result = await publishTo(url, baseConfig({ attempts: 3, timeoutMs: 250 }), { sleep: async () => {} });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /HTTP 401, then timed out/);
+    assert.equal(requests, 1, "a 4xx is final, so the request is sent once");
   });
   timers.forEach(clearInterval);
 });
