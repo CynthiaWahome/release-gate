@@ -11,7 +11,8 @@
 // Environment (required):
 //   APP_VERSION                     versionName, for example 1.4.2
 //   APP_BUILD_NUMBER                versionCode, a whole number above zero
-//   ANDROID_UPLOAD_KEYSTORE_FILE    path to the keystore file
+//   ANDROID_UPLOAD_KEYSTORE_FILE    path to the keystore file. A relative path is
+//                                   resolved against the project root
 //   ANDROID_UPLOAD_STORE_PASSWORD   its password
 //   ANDROID_UPLOAD_KEY_ALIAS        the key alias
 //   ANDROID_UPLOAD_KEY_PASSWORD     the key password
@@ -22,7 +23,8 @@
 //
 // APP_VERSION and APP_BUILD_NUMBER are passed to prebuild and Gradle. Your app
 // config must read them (for example in app.config.ts) to set the versionName
-// and versionCode, or the bundle will not carry the numbers you chose.
+// and versionCode. After prebuild this script reads the generated build.gradle
+// and stops before Gradle if either number differs from the one requested.
 //
 // The signing values are only passed through the environment. They are never
 // printed and never written to a file. Needs the JDK and Android SDK on the
@@ -124,15 +126,20 @@ export function main({
     return 1;
   }
 
-  if (!existsSync(env.ANDROID_UPLOAD_KEYSTORE_FILE)) {
+  // Gradle reads a relative keystore path from android/app, not from the
+  // project root, so a file that exists at the root would be "not found" there.
+  // Resolve it once against the project root and hand Gradle the absolute path.
+  const keystoreFile = resolve(projectRoot, String(env.ANDROID_UPLOAD_KEYSTORE_FILE).trim());
+  if (!existsSync(keystoreFile)) {
     err(
-      `The keystore file ${env.ANDROID_UPLOAD_KEYSTORE_FILE} does not exist. Run prepare-upload-keystore.sh first.`,
+      `The keystore file ${keystoreFile} does not exist. Run prepare-upload-keystore.sh first.`,
     );
     return 1;
   }
 
   const childEnv = {
     ...env,
+    ANDROID_UPLOAD_KEYSTORE_FILE: keystoreFile,
     APP_VERSION: version,
     APP_BUILD_NUMBER: String(buildNumber),
     NODE_ENV: "production",
@@ -164,13 +171,25 @@ export function main({
     return 1;
   }
 
+  let generatedGradle;
   try {
-    writeFileSync(
-      buildGradlePath,
-      patchBuildGradle(readFileSync(buildGradlePath, "utf8")),
-    );
+    generatedGradle = patchBuildGradle(readFileSync(buildGradlePath, "utf8"));
+    writeFileSync(buildGradlePath, generatedGradle);
   } catch (error) {
     err(error.message);
+    return 1;
+  }
+
+  // Prebuild only picks up APP_VERSION and APP_BUILD_NUMBER if the app config
+  // reads them. If it does not, the bundle would carry the config's own numbers
+  // while its file name and this log claim the requested ones. Read what was
+  // actually generated and stop before Gradle if it differs.
+  const generatedCode = /^\s*versionCode\s+(\d+)\s*$/m.exec(generatedGradle)?.[1];
+  const generatedName = /^\s*versionName\s+["']([^"']*)["']\s*$/m.exec(generatedGradle)?.[1];
+  if (generatedCode !== String(buildNumber) || generatedName !== version) {
+    err(
+      `The generated build.gradle has versionCode ${generatedCode ?? "(not found)"} and versionName ${generatedName ?? "(not found)"}, but this build asked for versionCode ${buildNumber} and versionName ${version}. Make your app config read APP_BUILD_NUMBER and APP_VERSION (see the README), then run again.`,
+    );
     return 1;
   }
 

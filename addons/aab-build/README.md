@@ -60,7 +60,7 @@ It does **not** upload anything to Google Play. Pair it with the `play-upload` a
    ```
 
    Adjust `APP_VERSION` to come from your own source of truth (for example a release-notes file, tag, or input). Pass values through `env:`, never inline them into script text. `build-aab.mjs` sets `aab_path` in `GITHUB_OUTPUT` for later steps.
-4. Create the upload keystore, record its SHA1 fingerprint (Play Console app signing or `keytool -list -v`), and store the base64-encoded keystore and signing values as the secrets above. Keep signing/store credentials in the publish workflow/environment only.
+4. Create the upload keystore, record the SHA1 fingerprint of the **upload** key (run `keytool -list -v` on the upload keystore, or read Play Console's **Upload key certificate**; not the **App signing key certificate**, which is a different key when Play App Signing is on), and store the base64-encoded keystore and signing values as the secrets above. Keep signing/store credentials in the publish workflow/environment only.
 
 ## Safe by default
 

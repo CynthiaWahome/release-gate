@@ -63,6 +63,22 @@ expect "the written file is byte-identical to the original" "cmp -s '$out' '$wor
 expect "the keystore is readable only by its owner" "[[ \"\$(stat -c %a '$out' 2>/dev/null || stat -f %Lp '$out')\" == 600 ]]"
 expect "never prints the password" "! grep -q '$PASSWORD' '$work/stdout' '$work/stderr'"
 
+# An existing target file keeps its old permissions when it is written to in
+# place. The script must create a new private file and move it over the top.
+mkdir -p "$work/out-existing"
+out="$work/out-existing/key.jks"
+echo "old contents" > "$out"; chmod 644 "$out"
+run_script "$out" "$good_b64" "$PASSWORD" "$ALIAS_NAME" "$good_sha1"; code=$?
+expect "replaces an existing 0644 file with a keystore readable only by its owner" "[[ $code -eq 0 ]] && [[ \"\$(stat -c %a '$out' 2>/dev/null || stat -f %Lp '$out')\" == 600 ]] && cmp -s '$out' '$work/good.jks'"
+expect "leaves no temporary file behind after a success" "[[ -z \"\$(find '$work/out-existing' -name '.upload-keystore.*')\" ]]"
+
+mkdir -p "$work/out-fail"
+out="$work/out-fail/key.jks"
+echo "stale key" > "$out"; chmod 644 "$out"
+run_script "$out" "$good_b64" "$PASSWORD" "$ALIAS_NAME" "$other_sha1"; code=$?
+expect "a failed check removes a stale file at the target, so it cannot be built with" "[[ $code -eq 1 && ! -e '$out' ]]"
+expect "leaves no temporary file behind after a failure" "[[ -z \"\$(find '$work/out-fail' -name '.upload-keystore.*')\" ]]"
+
 lower="$(tr '[:upper:]' '[:lower:]' <<< "$good_sha1" | tr -d ':')"
 run_script "$work/out2/key.jks" "$good_b64" "$PASSWORD" "$ALIAS_NAME" "$lower"; code=$?
 expect "accepts the fingerprint in lower case without colons" "[[ $code -eq 0 ]]"
