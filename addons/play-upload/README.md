@@ -15,7 +15,7 @@ This add-on provides the validation/opt-in guard and wiring guidance. The actual
 
 ## Needs
 
-- **Variables:** `PLAY_UPLOAD_ENABLED` (`"true"` to allow upload; anything else/unset disables it), `ANDROID_PACKAGE_NAME`, `PLAY_STORE_TRACK`.
+- **Variables:** `PLAY_UPLOAD_ENABLED` (`"true"` to allow upload; anything else/unset disables it) and `ANDROID_PACKAGE_NAME`. There is deliberately **no track variable**: the track comes from the approved request, as `inputs.track` (see below).
 - **Secrets:** `PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON` (Google Play service account key). Only the publish workflow may reference it.
 - **Packages:** none required by the check script. A real upload step may require an action/tool such as `r0adkll/upload-google-play`.
 - **Other add-ons:** [`aab-build`](../aab-build/README.md) to produce the `.aab` and expose its path.
@@ -32,7 +32,7 @@ This add-on provides the validation/opt-in guard and wiring guidance. The actual
            env:
              PLAY_UPLOAD_ENABLED: ${{ vars.PLAY_UPLOAD_ENABLED }}
              ANDROID_PACKAGE_NAME: ${{ vars.ANDROID_PACKAGE_NAME }}
-             PLAY_STORE_TRACK: ${{ vars.PLAY_STORE_TRACK }}
+             PLAY_STORE_TRACK: ${{ inputs.track }}
              AAB_PATH: ${{ steps.build_aab.outputs.aab_path }}
              PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON }}
            run: node scripts/check-play-upload.mjs
@@ -44,9 +44,11 @@ This add-on provides the validation/opt-in guard and wiring guidance. The actual
              serviceAccountJsonPlainText: ${{ secrets.PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON }}
              packageName: ${{ vars.ANDROID_PACKAGE_NAME }}
              releaseFiles: ${{ steps.build_aab.outputs.aab_path }}
-             track: ${{ vars.PLAY_STORE_TRACK }}
+             track: ${{ inputs.track }}
              status: completed
    ```
+
+   **Take the track from `inputs.track` in both steps, never from a repository variable.** `inputs.track` is the track the approver actually approved; the approval workflow passes it in. With a variable instead, anyone who can change that variable could approve `internal` and ship to `production`, and the check would pass because it only looks at the value it is given. The track names in `release.config.json` must be names Google Play accepts. Form-factor names with a prefix, such as `wear:production`, are accepted by the check.
 
    Keep `_publish.yml` as `workflow_call` only (the publish trigger must not change). Keep all credentials in the publish workflow/environment. Adjust `releaseFiles`, `status`, `whatsNewDirectory`, or track handling to match your release process.
 
