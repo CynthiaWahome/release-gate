@@ -25,11 +25,27 @@ fi
 
 # Collect the keys that sit exactly two spaces under "on:". Deeper keys
 # (inputs, their fields) belong to workflow_call itself and are not triggers.
+#
+# A key may be quoted ("push": is the same trigger as push:). A line at that
+# depth that is not a key this script can read, such as a list item or a flow
+# mapping, is reported as <unreadable> and so fails the check: syntax the guard
+# does not understand must never be waved through.
 triggers="$(
   awk '
     /^(on|"on"|'"'"'on'"'"'):[[:space:]]*(#.*)?$/ { inside = 1; next }
     /^[^[:space:]#]/                             { inside = 0 }
-    inside && /^  [A-Za-z_]+:/                   { sub(/^  /, ""); sub(/:.*/, ""); print }
+    inside && /^  [^[:space:]#]/ {
+      line = $0
+      sub(/^  /, "", line)
+      if (match(line, /^("[^"]*"|'"'"'[^'"'"']*'"'"'|[A-Za-z_][A-Za-z0-9_-]*)[[:space:]]*:/)) {
+        key = substr(line, 1, RLENGTH)
+        sub(/[[:space:]]*:$/, "", key)
+        gsub(/^["'"'"']|["'"'"']$/, "", key)
+        print key
+      } else {
+        print "<unreadable>"
+      }
+    }
   ' "$file"
 )"
 
