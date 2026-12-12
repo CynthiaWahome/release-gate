@@ -12,6 +12,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  highestBundleVersionCode,
   highestVersionCode,
   main,
 } from "../files/scripts/get-play-version-code.mjs";
@@ -27,13 +28,15 @@ const validEnv = {
 /** Builds a fake androidpublisher client and records every call to it. */
 function fakeClient({
   tracks = [],
+  bundles = [],
+  bundlesError,
   insertError,
   listError,
   availability = { countries: [] },
   availabilityError,
   deleteError,
 } = {}) {
-  const calls = { insert: [], list: [], availability: [], delete: [] };
+  const calls = { insert: [], list: [], bundles: [], availability: [], delete: [] };
   const client = {
     edits: {
       insert: async (args) => {
@@ -51,6 +54,13 @@ function fakeClient({
           calls.list.push(args);
           if (listError) throw listError;
           return { data: { tracks } };
+        },
+      },
+      bundles: {
+        list: async (args) => {
+          calls.bundles.push(args);
+          if (bundlesError) throw bundlesError;
+          return { data: { bundles } };
         },
       },
       countryavailability: {
@@ -85,6 +95,18 @@ function httpError(status, message = "boom") {
 }
 
 // highestVersionCode
+
+// highestBundleVersionCode
+
+test("picks the highest versionCode across uploaded bundles", () => {
+  assert.equal(highestBundleVersionCode([{ versionCode: 7 }, { versionCode: 50 }, { versionCode: 12 }]), 50);
+});
+
+test("bundle codes: 0 for none, and non-numbers are ignored", () => {
+  assert.equal(highestBundleVersionCode([]), 0);
+  assert.equal(highestBundleVersionCode(undefined), 0);
+  assert.equal(highestBundleVersionCode([{ versionCode: "abc" }, {}, null, { versionCode: "9" }]), 9);
+});
 
 test("picks the highest code across every track and release", () => {
   const tracks = [
@@ -126,6 +148,62 @@ test("prints only the highest code on stdout", async () => {
   const result = await run({ client });
   assert.equal(result.code, 0);
   assert.deepEqual(result.out, ["42"]);
+});
+
+test("uses an uploaded bundle that no active release references", async () => {
+  // Releases end at 41, but Play has already seen a bundle with code 50.
+  const { client } = fakeClient({
+    tracks: [{ track: "internal", releases: [{ versionCodes: ["41"] }] }],
+    bundles: [{ versionCode: 50 }, { versionCode: 41 }],
+  });
+  const result = await run({ client });
+  assert.equal(result.code, 0);
+  assert.deepEqual(result.out, ["50"]);
+});
+
+test("keeps the track result when the bundle list is empty", async () => {
+  const { client } = fakeClient({
+    tracks: [{ track: "internal", releases: [{ versionCodes: ["41"] }] }],
+    bundles: [],
+  });
+  const result = await run({ client });
+  assert.deepEqual(result.out, ["41"]);
+});
+
+test("keeps the track result when a bundle is lower than the tracks", async () => {
+  const { client } = fakeClient({
+    tracks: [{ track: "internal", releases: [{ versionCodes: ["60"] }] }],
+    bundles: [{ versionCode: 3 }],
+  });
+  const result = await run({ client });
+  assert.deepEqual(result.out, ["60"]);
+});
+
+test("reads the bundle list from the same edit", async () => {
+  const { client, calls } = fakeClient({ tracks: [] });
+  await run({ client });
+  assert.deepEqual(calls.bundles, [{ packageName: "com.example.app", editId: "edit-1" }]);
+});
+
+test("a 404 on the bundle list falls back to the tracks", async () => {
+  const { client } = fakeClient({
+    tracks: [{ track: "internal", releases: [{ versionCodes: ["41"] }] }],
+    bundlesError: httpError(404),
+  });
+  const result = await run({ client });
+  assert.equal(result.code, 0);
+  assert.deepEqual(result.out, ["41"]);
+});
+
+test("any other bundle list failure fails the lookup instead of guessing", async () => {
+  const { client, calls } = fakeClient({
+    tracks: [{ track: "internal", releases: [{ versionCodes: ["41"] }] }],
+    bundlesError: httpError(500, "bundles down"),
+  });
+  const result = await run({ client });
+  assert.equal(result.code, 1);
+  assert.deepEqual(result.out, []);
+  assert.equal(calls.delete.length, 1);
 });
 
 test("prints 0 for an app with a track but no releases", async () => {

@@ -1,10 +1,18 @@
 #!/usr/bin/env node
 
 // Looks up the highest Android versionCode Google Play already knows about for
-// a package, across every track (internal, alpha, beta, production and any
-// custom ones) and every release on those tracks, not just the last one this
-// workflow set. That makes it safe even if someone uploads a build to Play by
-// hand: the next automated release reads Play's own truth, not a local counter.
+// a package: every release on every track (internal, alpha, beta, production
+// and any custom ones), and every uploaded app bundle, even one that no release
+// uses any more. Play never accepts a versionCode it has seen before, so the
+// bundle list matters: a bundle that was uploaded but dropped from its release
+// is not on any track, and a number taken only from the tracks could be lower
+// than one Play has already used. Reading both means the next automated release
+// uses Play's own record, not a local counter, even after a manual upload.
+//
+// Side effect to plan for: it opens an edit, and Google invalidates any other
+// open edit that the same service account holds for the same app. Do not run it
+// at the same time as another publish that uses that service account and
+// package. See the README.
 //
 // Usage: node scripts/get-play-version-code.mjs <packageName> [track]
 //
@@ -36,6 +44,18 @@ export function highestVersionCode(tracks) {
     .flatMap((track) => track.releases ?? [])
     .flatMap((release) => release.versionCodes ?? [])
     .map(Number)
+    .filter(Number.isFinite);
+
+  return codes.length > 0 ? Math.max(...codes) : 0;
+}
+
+/**
+ * Returns the highest versionCode across the uploaded app bundles, or 0 when
+ * there are none. Anything that is not a finite number is ignored.
+ */
+export function highestBundleVersionCode(bundles) {
+  const codes = (bundles ?? [])
+    .map((bundle) => Number(bundle?.versionCode))
     .filter(Number.isFinite);
 
   return codes.length > 0 ? Math.max(...codes) : 0;
@@ -141,7 +161,25 @@ export async function main({
       );
     }
 
-    out(highestVersionCode(tracks));
+    // Uploaded bundles that no active release uses are not on any track, but
+    // Play still refuses their versionCode. A 404 here means "no bundles"; any
+    // other failure stops the lookup rather than falling back to a lower number.
+    let bundles = [];
+    try {
+      const { data: bundleData } = await androidpublisher.edits.bundles.list({
+        packageName,
+        editId,
+      });
+      bundles = bundleData?.bundles ?? [];
+    } catch (bundleError) {
+      const bundleStatus = bundleError?.response?.status ?? bundleError?.code;
+      if (bundleStatus !== 404) throw bundleError;
+    }
+    err(
+      `[diagnostic] ${packageName} uploaded bundles: ${JSON.stringify(bundles.map((b) => b?.versionCode))}`,
+    );
+
+    out(Math.max(highestVersionCode(tracks), highestBundleVersionCode(bundles)));
     return 0;
   } catch (error) {
     const status = error?.response?.status ?? error?.code;
