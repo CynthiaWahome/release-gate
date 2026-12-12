@@ -77,7 +77,7 @@ How Publish tells the cases apart: its first step sets an output, `upload_reache
 
 ## Supporting rules
 
-- **Trigger guard.** Normal CI fails if `_publish.yml` has any trigger other than `workflow_call`.
+- **Trigger guard.** Normal CI fails if `_publish.yml` has any trigger other than `workflow_call`. A quoted key counts as a trigger, and any line under `on:` that the guard cannot read is refused, not ignored. `scripts/test-publish-trigger.sh` tests the guard against both shapes and runs in CI.
 - **Approver list lives in the workflow file.** It is not read from `CODEOWNERS` at run time, so changing who may approve is always a visible change to a workflow.
 - **Inputs are data, not code.** Values typed by a person are passed to scripts as environment variables and never pasted into script text.
 - **One approval run at a time per pull request.** A second approval waits for the first run, including its close step, and then finds a closed request. Two quick approvals publish once, as long as the first run closes the request (see known limit 6). Every waiting run is kept (`queue: max`), so a later comment review cannot replace a waiting approval.

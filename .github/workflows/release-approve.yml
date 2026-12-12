@@ -124,7 +124,8 @@ jobs:
           [[ "${#touching[@]}" -eq 1 ]] || deny_tampered "expected exactly one commit to touch $request_file, found ${#touching[@]}."
           touching_sha="${touching[0]}"
           [[ "$touching_sha" == "$HEAD_SHA" ]] || deny_tampered "the request file was modified after the PR was opened."
-          parent_sha="$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '.parents[0].sha // empty')"
+          parent_sha="$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '.parents[0].sha // empty')" \
+            || deny "the request commit's parent could not be read."
           [[ -n "$parent_sha" ]] || deny_tampered "the commit that wrote the request file has no parent commit."
           [[ "$parent_sha" == "$stored_commit" ]] || deny_tampered "the request commit is not based on the source commit recorded in the request."
 

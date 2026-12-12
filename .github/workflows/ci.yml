@@ -47,6 +47,11 @@ jobs:
       - name: Guard the publish trigger
         run: scripts/check-publish-trigger.sh
 
+      # Tests for the guard above, so it cannot quietly start accepting a
+      # trigger it should refuse (a quoted key was once missed).
+      - name: Test the trigger guard
+        run: scripts/test-publish-trigger.sh
+
       # Catches a repeated YAML key (GitHub rejects the file) and a shell
       # syntax error in any run step, before a broken workflow can be merged.
       - name: Check the workflow files
