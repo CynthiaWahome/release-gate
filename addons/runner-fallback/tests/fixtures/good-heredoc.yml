@@ -1,0 +1,14 @@
+name: good-heredoc
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ${{ vars.RUNNER_OS || 'ubuntu-latest' }} # trailing comment is fine
+    steps:
+      - name: write a sample workflow
+        run: |
+          cat > sample.yml <<'EOF'
+          jobs:
+            demo:
+              runs-on: ubuntu-latest
+          EOF
+      - run: echo done

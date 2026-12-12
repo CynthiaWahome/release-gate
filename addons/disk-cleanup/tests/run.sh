@@ -95,6 +95,13 @@ code=$?
 expect "fails when the minimum is far above what is free" "[[ $code -eq 1 ]]"
 expect "explains the failure as an error annotation" "grep -q '::error::Only' '$work/out6'"
 
+# A leading zero must be read as decimal. In octal, "099999999" is an error that
+# Bash swallowed, so the check wrongly reported enough space.
+"$check" 099999999 / > "$work/out7" 2>&1
+code=$?
+expect "reads a minimum with a leading zero as decimal, not octal" "[[ $code -eq 1 ]] && ! grep -q 'value too great' '$work/out7'"
+expect "reports the decimal minimum in the failure message" "grep -q 'at least 99999999 GiB' '$work/out7'"
+
 "$check" abc / > /dev/null 2>&1
 expect "rejects a minimum that is not a whole number" "[[ $? -eq 2 ]]"
 

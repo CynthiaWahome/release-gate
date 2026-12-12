@@ -22,7 +22,11 @@ import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const PACKAGE_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
-const TRACK_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+// A track is a name such as "production", or a form-factor name with a prefix
+// and a colon, such as "wear:production" or "automotive:production". Whitespace
+// and anything else is rejected.
+const TRACK_NAME = "[A-Za-z0-9][A-Za-z0-9._-]*";
+const TRACK_RE = new RegExp(`^(${TRACK_NAME}:)?${TRACK_NAME}$`);
 
 function isEnabled(value) {
   return String(value ?? "").trim().toLowerCase() === "true";

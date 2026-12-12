@@ -91,6 +91,22 @@ test("fails when package name is missing or invalid", () => {
   }
 });
 
+test("accepts form-factor track names with a prefix and a colon", () => {
+  for (const track of ["wear:production", "automotive:production", "tv:internal", "production"]) {
+    const r = run({ env: { PLAY_UPLOAD_ENABLED: "true", ANDROID_PACKAGE_NAME: "com.example.app", PLAY_STORE_TRACK: track, AAB_PATH: "/a", PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON: goodSa } });
+    assert.equal(r.code, 0, track);
+    assert.match(r.out[0], new RegExp(`track: ${track}\\)`));
+  }
+});
+
+test("still rejects malformed track names", () => {
+  for (const track of [":production", "wear:", "wear::production", "a:b:c", "wear: production", "wear :production", "bad track", "-lead", "wear:-lead"]) {
+    const r = run({ env: { PLAY_UPLOAD_ENABLED: "true", ANDROID_PACKAGE_NAME: "com.example.app", PLAY_STORE_TRACK: track, AAB_PATH: "/a", PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON: goodSa } });
+    assert.equal(r.code, 1, track);
+    assert.match(r.err[0], /invalid characters/, track);
+  }
+});
+
 test("fails when track is missing or invalid", () => {
   let r = run({ env: { PLAY_UPLOAD_ENABLED: "true", ANDROID_PACKAGE_NAME: "com.example.app", AAB_PATH: "/a", PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON: goodSa } });
   assert.equal(r.code, 1);

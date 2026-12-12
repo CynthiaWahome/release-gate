@@ -20,6 +20,10 @@ if ! [[ "$min_gib" =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 
+# Bash reads a number with a leading zero as octal, so "08" is an error and
+# "010" means 8. Force base 10 now that the input is known to be all digits.
+min_gib=$((10#$min_gib))
+
 # -P gives the same column layout on Linux and macOS.
 avail_kb="$(df -Pk "$path" | awk 'NR==2 {print $4}')"
 if ! [[ "$avail_kb" =~ ^[0-9]+$ ]]; then

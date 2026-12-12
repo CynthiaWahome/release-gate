@@ -12,14 +12,21 @@
 #   ANDROID_UPLOAD_KEYSTORE_BASE64  the keystore file, base64-encoded
 #   ANDROID_UPLOAD_STORE_PASSWORD   the keystore password
 #   ANDROID_UPLOAD_KEY_ALIAS        the key alias inside it
-#   ANDROID_UPLOAD_SHA1             the expected SHA1 fingerprint. Case, colons
-#                                   and spaces do not matter. Get it from Play
-#                                   Console (app signing) or `keytool -list -v`.
+#   ANDROID_UPLOAD_SHA1             the expected SHA1 fingerprint of the UPLOAD
+#                                   key. Case, colons and spaces do not matter.
+#                                   Get it from `keytool -list -v` on the upload
+#                                   keystore, or from Play Console under "Upload
+#                                   key certificate". Not the "App signing key
+#                                   certificate": with Play App Signing that is
+#                                   a different key, and it will not match.
 #
 # The password is handed to keytool through the environment, never on the
-# command line, so it does not show up in the process list. On any failure the
-# decoded keystore is deleted. Exit codes: 0 ok, 1 wrong key or unreadable
-# keystore, 2 missing input.
+# command line, so it does not show up in the process list. The keystore is
+# decoded into a new private file (mode 600) next to the target, checked there,
+# and moved into place only when it passes, so an existing file at the target is
+# never written to with looser permissions. On any failure nothing is left at
+# the target path. Exit codes: 0 ok, 1 wrong key or unreadable keystore, 2
+# missing input.
 set -euo pipefail
 
 if [[ $# -ne 1 || -z "${1:-}" ]]; then
@@ -40,29 +47,38 @@ if ! command -v keytool > /dev/null 2>&1; then
   exit 2
 fi
 
-cleanup_on_failure() {
-  rm -f "$output_path"
-}
-trap cleanup_on_failure ERR
-
 # Only the owner may read the key file.
 umask 077
 mkdir -p "$(dirname "$output_path")"
 
-if ! printf '%s' "$ANDROID_UPLOAD_KEYSTORE_BASE64" | base64 --decode > "$output_path" 2> /dev/null; then
+# Decode into a brand-new file (mktemp creates it with mode 600) in the same
+# folder, so the final move cannot cross filesystems. Redirecting into an
+# existing file would keep that file's old, possibly looser, permissions.
+tmp_path="$(mktemp "$(dirname "$output_path")/.upload-keystore.XXXXXX")"
+
+cleanup() {
+  rm -f "$tmp_path"
+}
+cleanup_on_failure() {
+  rm -f "$tmp_path" "$output_path"
+}
+trap cleanup EXIT
+trap cleanup_on_failure ERR
+
+if ! printf '%s' "$ANDROID_UPLOAD_KEYSTORE_BASE64" | base64 --decode > "$tmp_path" 2> /dev/null; then
   rm -f "$output_path"
   echo "::error::ANDROID_UPLOAD_KEYSTORE_BASE64 is not valid base64." >&2
   exit 1
 fi
 
-if [[ ! -s "$output_path" ]]; then
+if [[ ! -s "$tmp_path" ]]; then
   rm -f "$output_path"
   echo "::error::ANDROID_UPLOAD_KEYSTORE_BASE64 decoded to an empty file." >&2
   exit 1
 fi
 
 if ! keytool_output="$(keytool -list -v \
-  -keystore "$output_path" \
+  -keystore "$tmp_path" \
   -storepass:env ANDROID_UPLOAD_STORE_PASSWORD \
   -alias "$ANDROID_UPLOAD_KEY_ALIAS" 2>&1)"; then
   rm -f "$output_path"
@@ -87,5 +103,6 @@ if [[ "$(normalize "$actual_sha1")" != "$(normalize "$ANDROID_UPLOAD_SHA1")" ]];
   exit 1
 fi
 
+mv -f "$tmp_path" "$output_path"
 trap - ERR
 echo "Upload key fingerprint matches the expected SHA1. Keystore written to $output_path"

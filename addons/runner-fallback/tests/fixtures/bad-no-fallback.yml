@@ -1,0 +1,7 @@
+name: bad-no-fallback
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ${{ vars.RUNNER_OS }}
+    steps:
+      - run: echo hi

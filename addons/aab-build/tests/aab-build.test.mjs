@@ -216,6 +216,40 @@ test("configure main fails for a missing file and an unrecognised template", () 
   assert.equal(readFileSync(path, "utf8"), "android { }");
 });
 
+test("finishes a file that has the upload key block but still signs releases with the debug key", () => {
+  // Half done: the key block is in place, the release build type still says debug.
+  const half = patchBuildGradle(fixture).replace(
+    "            signingConfig signingConfigs.release",
+    "            // Caution! In production, you need to generate your own keystore file.\n            // see https://reactnative.dev/docs/signed-apk-android.\n            signingConfig signingConfigs.debug",
+  );
+  assert.ok(half.includes("signingConfigs.debug"));
+  const fixed = patchBuildGradle(half);
+  assert.ok(fixed.includes("signingConfig signingConfigs.release"));
+  assert.ok(!fixed.includes("In production, you need to generate your own keystore"));
+});
+
+test("refuses a file that has the upload key block but a release build type it does not recognise", () => {
+  const odd = patchBuildGradle(fixture).replace(
+    "            signingConfig signingConfigs.release",
+    "            signingConfig someOtherConfig",
+  );
+  assert.throws(() => patchBuildGradle(odd), /partly configured/);
+});
+
+test("configure main reports an error and writes nothing for a partly configured file", () => {
+  const dir = tempDir();
+  const path = join(dir, "build.gradle");
+  const odd = patchBuildGradle(fixture).replace(
+    "            signingConfig signingConfigs.release",
+    "            signingConfig someOtherConfig",
+  );
+  writeFileSync(path, odd);
+  const errors = [];
+  assert.equal(configureSigning({ argv: [path], err: (l) => errors.push(l) }), 1);
+  assert.match(errors[0], /partly configured/);
+  assert.equal(readFileSync(path, "utf8"), odd);
+});
+
 // build-aab
 
 const buildEnv = (keystorePath) => ({
@@ -228,7 +262,7 @@ const buildEnv = (keystorePath) => ({
 });
 
 /** A temporary Expo-like project and a fake runner that records every command. */
-function project({ prebuildWritesGradle = true, gradleStatus = 0, gradleMakesBundle = true, prebuildStatus = 0 } = {}) {
+function project({ prebuildWritesGradle = true, gradleStatus = 0, gradleMakesBundle = true, prebuildStatus = 0, generated = {} } = {}) {
   const root = tempDir();
   mkdirSync(join(root, "node_modules", "expo", "bin"), { recursive: true });
   writeFileSync(join(root, "node_modules", "expo", "bin", "cli"), "");
@@ -241,7 +275,16 @@ function project({ prebuildWritesGradle = true, gradleStatus = 0, gradleMakesBun
     if (args.includes("prebuild")) {
       if (prebuildWritesGradle) {
         mkdirSync(join(root, "android", "app"), { recursive: true });
-        writeFileSync(join(root, "android", "app", "build.gradle"), fixture);
+        // Like a real prebuild, the numbers come from the environment, unless
+        // a test says the app config ignores them.
+        const code = generated.code ?? env.APP_BUILD_NUMBER;
+        const name = generated.name ?? env.APP_VERSION;
+        writeFileSync(
+          join(root, "android", "app", "build.gradle"),
+          fixture
+            .replace("versionCode 1", `versionCode ${code}`)
+            .replace('versionName "1.0"', `versionName "${name}"`),
+        );
         writeFileSync(join(root, "android", "gradlew"), "");
       }
       return { status: prebuildStatus };
@@ -379,6 +422,64 @@ test("fails clearly when the keystore file does not exist", () => {
   assert.equal(code, 1);
   assert.match(err[0], /keystore file .* does not exist/);
   assert.equal(p.calls.length, 0);
+});
+
+test("resolves a relative keystore path against the project root and gives Gradle the absolute one", () => {
+  const p = project();
+  const { code } = runBuild(p, { ANDROID_UPLOAD_KEYSTORE_FILE: "upload.jks" });
+  assert.equal(code, 0);
+  for (const call of p.calls) {
+    assert.equal(call.env.ANDROID_UPLOAD_KEYSTORE_FILE, join(p.root, "upload.jks"));
+  }
+});
+
+test("keeps an absolute keystore path as it is", () => {
+  const p = project();
+  runBuild(p);
+  assert.equal(p.calls[1].env.ANDROID_UPLOAD_KEYSTORE_FILE, p.keystore);
+});
+
+test("a relative keystore path that does not exist at the project root fails clearly", () => {
+  const p = project();
+  const { code, err } = runBuild(p, { ANDROID_UPLOAD_KEYSTORE_FILE: "nowhere/key.jks" });
+  assert.equal(code, 1);
+  assert.match(err[0], /does not exist/);
+  assert.ok(err[0].includes(join(p.root, "nowhere", "key.jks")));
+  assert.equal(p.calls.length, 0);
+});
+
+test("stops before Gradle when the generated versionCode is not the requested one", () => {
+  const p = project({ generated: { code: "1" } });
+  const { code, err } = runBuild(p);
+  assert.equal(code, 1);
+  assert.match(err[0], /versionCode 1 and versionName 1\.4\.2, but this build asked for versionCode 43/);
+  assert.equal(p.calls.length, 1);
+  assert.ok(!existsSync(join(p.root, "build-output")));
+});
+
+test("stops before Gradle when the generated versionName is not the requested one", () => {
+  const p = project({ generated: { name: "0.0.1" } });
+  const { code, err } = runBuild(p);
+  assert.equal(code, 1);
+  assert.match(err[0], /versionName 0\.0\.1/);
+  assert.equal(p.calls.length, 1);
+});
+
+test("stops before Gradle when the generated file has no versionCode to read", () => {
+  const p = project();
+  const wrapped = p.run;
+  p.run = (command, args, options) => {
+    const result = wrapped(command, args, options);
+    if (args.includes("prebuild")) {
+      const file = join(p.root, "android", "app", "build.gradle");
+      writeFileSync(file, readFileSync(file, "utf8").replace(/^\s*versionCode.*$/m, ""));
+    }
+    return result;
+  };
+  const { code, err } = runBuild(p);
+  assert.equal(code, 1);
+  assert.match(err[0], /versionCode \(not found\)/);
+  assert.equal(p.calls.length, 1);
 });
 
 test("stops with prebuild's exit code and does not run Gradle", () => {

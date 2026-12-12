@@ -16,7 +16,9 @@
 // It matches the exact text the Expo template generates, and stops with an
 // error when it cannot find it. That is deliberate: a template change that
 // silently left the debug key in place would build a bundle Play rejects, or
-// worse, one signed with the wrong key. Running it twice is safe.
+// worse, one signed with the wrong key. Running it twice is safe. A file with
+// the upload key block but a release build type still on the debug key is
+// finished; one it cannot recognise is refused.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -51,7 +53,18 @@ const ALREADY_PATCHED_MARKER = 'System.getenv("ANDROID_UPLOAD_KEYSTORE_FILE")';
  */
 export function patchBuildGradle(text) {
   if (text.includes(ALREADY_PATCHED_MARKER)) {
-    return text;
+    // The upload-key block alone is not enough: the release build type must
+    // also use it. A file that reads the key from the environment but still
+    // signs releases with the debug key is half done, so finish it, or stop.
+    if (text.includes(UPLOAD_RELEASE_SIGNING)) {
+      return text;
+    }
+    if (text.includes(DEBUG_RELEASE_SIGNING)) {
+      return text.replace(DEBUG_RELEASE_SIGNING, () => UPLOAD_RELEASE_SIGNING);
+    }
+    throw new Error(
+      "The file reads the upload key from the environment, but its release build type does not use signingConfigs.release. It looks partly configured, so it was left alone. Fix it by hand or regenerate android/.",
+    );
   }
 
   if (!text.includes(DEBUG_SIGNING_BLOCK)) {

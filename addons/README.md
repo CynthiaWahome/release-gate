@@ -59,7 +59,7 @@ Prefer `copies` over `patches`. A patch means editing a file you may have custom
 
 ## Testing
 
-`scripts/test-addons.sh` runs `addons/*/tests/run.sh` for every add-on that has one, and CI runs it on every pull request. Tests use the real scripts against fakes, so they prove the logic, not the real service. Each README says what is still untested.
+`scripts/test-addons.sh` runs `addons/*/tests/run.sh` for every add-on that has one, and CI runs it on every pull request that targets `dev` or `main`. Tests use the real scripts against fakes, so they prove the logic, not the real service. Each README says what is still untested.
 
 ## Adding a new add-on
 
