@@ -76,7 +76,11 @@ The 25 tests check that the highest code is picked across tracks and releases, t
 
 I also broke the script four ways on purpose: taking the lowest code instead of the highest, no longer tolerating a 404, printing diagnostics to stdout, and never deleting the edit. Each made tests fail, and the script was restored afterwards.
 
-**Not tested:** anything against the real Google Play API. The fake shows the logic is right for the responses it returns, not what Google really returns, or that your service account has the right permissions. Run it once against a real app and read the stderr output before you rely on it.
+**Where it comes from:** a version-code lookup that ran against the real Google Play API in a live Android release pipeline, which shipped to Google Play with it. This copy is a rewrite for the template and has only run against a fake client.
+
+**New in this copy, never run against real Play:** the `edits.bundles.list` read, which the original did not have. It is there because Play never accepts a `versionCode` it has seen, even one that no release uses now. Whether the bundle list includes such a bundle is not confirmed.
+
+**Before you rely on it:** run it once against your real app, read the stderr output, and compare the number with the highest version code in Play Console.
 
 ## Why it exists
 

@@ -51,7 +51,11 @@ addons/disk-cleanup/tests/run.sh
 
 The tests check that every listed toolchain is removed, that the NDK, build-tools and platforms are kept, that missing paths are tolerated, that a self-hosted or unidentified runner is left untouched, and that the free-space check passes, fails and rejects bad input as expected. I also broke the hosted-runner check on purpose and confirmed the tests fail.
 
-**Not tested:** that these paths exist on a real GitHub-hosted image, and how much space it frees there. Run it once on a hosted runner and read the before and after output. Runner images change, so recheck now and then.
+**Where it comes from:** the same reclaim-then-check steps ran in a live Android release pipeline that shipped to Google Play. That pipeline is why the threshold is 12 GiB.
+
+**Run on a real runner:** the reclaim script and the check were run once on a real GitHub-hosted runner, and the before and after figures are in the list above. Runner images change, so re-measure now and then.
+
+**Not tested:** a full release build after the cleanup, with this copy of the scripts. The source pipeline did that; this copy has not.
 
 ## Why it exists
 
