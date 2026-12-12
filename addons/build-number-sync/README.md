@@ -10,14 +10,18 @@ Reports a released build/version payload to one or more configured backend endpo
 
 - **Safe by default:** if `BUILD_NUMBER_SYNC_URLS` is empty or unset, it prints a skip message, makes no requests, and exits 0.
 - **When configured:** it requires `BUILD_NUMBER_SYNC_URLS` (comma/space/newline-separated HTTPS URLs), `BUILD_NUMBER_SYNC_PAYLOAD` (a JSON object), and `BUILD_NUMBER_SYNC_KEY` (sent in `BUILD_NUMBER_SYNC_KEY_HEADER`, default `X-Build-Number-Key`).
-- It retries network errors and 5xx responses, does not retry 4xx responses (including detected WAF challenge pages), attempts every configured endpoint, and exits non-zero if any endpoint fails. It never prints secret values.
+- It retries network errors, timeouts and 5xx responses, does not retry 4xx responses (including detected WAF challenge pages) or a redirect, attempts every configured endpoint, and exits non-zero if any endpoint fails.
+- **It never follows a redirect.** A redirect would carry the key to wherever the server points, including a plain HTTP address. A `3xx` is reported as a failure; put the final address in `BUILD_NUMBER_SYNC_URLS`.
+- **It never prints a response body,** only the HTTP status. A backend can echo the key back in an error page, and the error goes to the job log. It also never prints secret values.
+- **URLs are used exactly as written.** A trailing slash stays: `/sync/` and `/sync` can be different endpoints, and a query value may end in a slash.
+- **Every request has a time limit that includes reading the response,** so a server that answers and then keeps sending bytes cannot hold the job open. A timeout is retried like a 5xx. The whole sync has a total limit too, so retries across several endpoints stay well inside the job's own timeout.
 
 ## Needs
 
-- **Variables:** none required. `BUILD_NUMBER_SYNC_URLS`, `BUILD_NUMBER_SYNC_PAYLOAD`, `BUILD_NUMBER_SYNC_KEY_HEADER` (default `X-Build-Number-Key`), `BUILD_NUMBER_SYNC_ATTEMPTS` (default `3`), and `BUILD_NUMBER_SYNC_RETRY_MS` (default `3000`) are runtime inputs, typically provided via workflow/env configuration.
+- **Variables:** none required. `BUILD_NUMBER_SYNC_URLS`, `BUILD_NUMBER_SYNC_PAYLOAD`, `BUILD_NUMBER_SYNC_KEY_HEADER` (default `X-Build-Number-Key`), `BUILD_NUMBER_SYNC_ATTEMPTS` (default `3`), `BUILD_NUMBER_SYNC_RETRY_MS` (default `3000`), `BUILD_NUMBER_SYNC_TIMEOUT_MS` (one request including its response, default `15000`) and `BUILD_NUMBER_SYNC_TOTAL_MS` (the whole sync, default `120000`) are runtime inputs, typically provided via workflow/env configuration.
 - **Secrets:** `BUILD_NUMBER_SYNC_KEY` (required when URLs are configured). Only the publish workflow may reference it.
 - **Packages:** none.
-- **Other add-ons:** none. Commonly used after a successful upload/publish step (for example with [`play-upload`](../play-upload/README.md)).
+- **Other add-ons:** none required to run the script. The wiring below reads the build number from a step with `id: version`, which comes from [`aab-build`](../aab-build/README.md). Commonly used after a successful upload/publish step (for example with [`play-upload`](../play-upload/README.md)).
 
 ## Wire it in
 
@@ -36,7 +40,9 @@ Reports a released build/version payload to one or more configured backend endpo
            run: node scripts/publish-build-number.mjs
    ```
 
-   Adjust the payload to match your backend contract. Keep `_publish.yml` as `workflow_call` only and keep all credentials in the publish workflow/environment.
+   **The payload needs a build number, and the template's `_publish.yml` has no step that produces one.** The snippet reads `steps.version.outputs.version_code`, the output of the step with `id: version` in the [`aab-build`](../aab-build/README.md) wiring (it runs `resolve-version-code.mjs`). Without that step the output is empty, the payload becomes `"build":}`, and `fromJson` fails before the script starts. Because the step is non-fatal, that shows as a warning and **no sync happens**. If you do not use `aab-build`, add your own step with `id: version` that outputs the number the build actually used, or change the payload to read it from wherever you keep it. Do not put in a guessed number.
+
+   Adjust the rest of the payload to match your backend contract. Keep `_publish.yml` as `workflow_call` only and keep all credentials in the publish workflow/environment.
 
 ### Why the step must not be able to fail the job
 
@@ -47,9 +53,9 @@ If the sync matters, re-run it by hand with the same variables (`node scripts/pu
 ## Safe by default
 
 - No configured URLs: no requests are made.
-- Only HTTPS URLs are accepted when configured.
+- Only HTTPS URLs are accepted when configured, and redirects are never followed.
 - Missing/invalid payload, key, or URL configuration fails with a clear error before/when syncing.
-- Secret values are never printed.
+- Secret values and response bodies are never printed.
 
 ## How it was tested
 
@@ -61,7 +67,7 @@ addons/build-number-sync/tests/run.sh
 node --test addons/build-number-sync/tests/build-number-sync.test.mjs
 ```
 
-The tests cover skip/no-op behavior, config validation, HTTPS enforcement, successful posts, retries on 5xx/network errors, no-retry on 4xx, WAF/challenge detection, multi-endpoint failure reporting, header/payload delivery, and CLI behavior.
+The tests cover skip/no-op behavior, config validation, HTTPS enforcement, successful posts, retries on 5xx/network errors, no-retry on 4xx, WAF/challenge detection, a redirect that is refused and never followed (against the real local server), a response that never ends and one that never answers, the total time limit, errors that never contain a response body that echoes the key, trailing slashes kept, multi-endpoint failure reporting, header/payload delivery, and CLI behavior.
 
 **Not tested:** any real backend endpoint, authentication scheme beyond the configured header, or an end-to-end wired `_publish.yml` flow. Verify once against your real endpoint(s) before relying on it.
 

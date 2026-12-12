@@ -55,9 +55,41 @@ test("parseConfig parses and normalizes URLs and payload", () => {
     },
   });
   assert.equal(cfg.skip, false);
-  assert.deepEqual(cfg.urls, ["https://a.example.com", "https://b.example.com"]);
+  // The serialised form is kept, so a trailing slash stays where it was written.
+  assert.deepEqual(cfg.urls, ["https://a.example.com/", "https://b.example.com/"]);
   assert.deepEqual(cfg.payload, { app: "x", build: 3 });
   assert.equal(cfg.header, "X-Build-Number-Key");
+});
+
+test("parseConfig keeps trailing slashes in paths and queries", () => {
+  const cfg = parseConfig({
+    env: {
+      BUILD_NUMBER_SYNC_URLS: "https://api.example/sync/ https://api.example/sync https://api.example/hook?next=/home/",
+      BUILD_NUMBER_SYNC_PAYLOAD: "{}",
+      BUILD_NUMBER_SYNC_KEY: "k",
+    },
+  });
+  // "/sync/" and "/sync" can be different endpoints, so both are kept.
+  assert.deepEqual(cfg.urls, [
+    "https://api.example/sync/",
+    "https://api.example/sync",
+    "https://api.example/hook?next=/home/",
+  ]);
+});
+
+test("parseConfig reads the time limits and rejects bad ones", () => {
+  const env = { BUILD_NUMBER_SYNC_URLS: "https://a.example", BUILD_NUMBER_SYNC_PAYLOAD: "{}", BUILD_NUMBER_SYNC_KEY: "k" };
+  const cfg = parseConfig({ env });
+  assert.equal(cfg.timeoutMs, 15000);
+  assert.equal(cfg.totalMs, 120000);
+  const set = parseConfig({ env: { ...env, BUILD_NUMBER_SYNC_TIMEOUT_MS: "500", BUILD_NUMBER_SYNC_TOTAL_MS: "9000" } });
+  assert.equal(set.timeoutMs, 500);
+  assert.equal(set.totalMs, 9000);
+  for (const name of ["BUILD_NUMBER_SYNC_TIMEOUT_MS", "BUILD_NUMBER_SYNC_TOTAL_MS"]) {
+    for (const bad of ["0", "-1", "abc", "1.5"]) {
+      assert.throws(() => parseConfig({ env: { ...env, [name]: bad } }), new RegExp(name), `${name}=${bad}`);
+    }
+  }
 });
 
 test("parseConfig enforces https, valid JSON object payload, and key", () => {
@@ -127,6 +159,135 @@ test("publishTo does not retry on 4xx and reports detail", async () => {
     assert.match(result.error, /HTTP 401/);
     assert.equal(calls, 1);
   });
+});
+
+test("publishTo never follows a redirect, so the key is not forwarded", async () => {
+  const hits = { start: 0, leak: 0 };
+  let leakedKey;
+  await withServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      if (req.url === "/start") {
+        hits.start += 1;
+        res.writeHead(307, { location: "/leak" });
+        res.end();
+      } else {
+        hits.leak += 1;
+        leakedKey = req.headers["x-build-number-key"];
+        res.writeHead(200);
+        res.end("ok");
+      }
+    });
+  }, async (url) => {
+    const result = await publishTo(`${url}/start`, baseConfig({ attempts: 3 }), { sleep: async () => {} });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /HTTP 307.*redirect/);
+    assert.equal(hits.start, 1, "a redirect is not retried");
+    assert.equal(hits.leak, 0, "the redirect target is never contacted");
+    assert.equal(leakedKey, undefined);
+  });
+});
+
+test("publishTo asks fetch not to follow redirects and gives it a time limit", async () => {
+  let seen;
+  const fetchImpl = async (url, options) => {
+    seen = options;
+    return { ok: true, status: 200, body: null };
+  };
+  await publishTo("https://example.test", baseConfig(), { fetchImpl });
+  assert.equal(seen.redirect, "manual");
+  assert.ok(seen.signal instanceof AbortSignal);
+});
+
+test("publishTo gives up on a response whose body never ends, and tries again", async () => {
+  let requests = 0;
+  const timers = [];
+  await withServer((req, res) => {
+    requests += 1;
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(503);
+      // Keep sending a byte for ever. Each byte would reset a body timeout.
+      const timer = setInterval(() => res.write("x"), 20);
+      timers.push(timer);
+      res.on("close", () => clearInterval(timer));
+    });
+  }, async (url) => {
+    const started = Date.now();
+    const result = await publishTo(url, baseConfig({ attempts: 2, timeoutMs: 250 }), { sleep: async () => {} });
+    const took = Date.now() - started;
+    assert.equal(result.ok, false);
+    assert.match(result.error, /timed out after 250 ms reading the response/);
+    assert.equal(requests, 2, "a timeout is retried like a 5xx");
+    assert.ok(took < 3000, `took ${took} ms`);
+  });
+  timers.forEach(clearInterval);
+});
+
+test("publishTo gives up on a server that never answers", async () => {
+  const sockets = new Set();
+  const server = createServer((req) => { req.resume(); });
+  server.on("connection", (socket) => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  try {
+    const result = await publishTo(`http://127.0.0.1:${port}`, baseConfig({ attempts: 1, timeoutMs: 200 }), { sleep: async () => {} });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /timed out after 200 ms/);
+  } finally {
+    sockets.forEach((socket) => socket.destroy());
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("publishTo stops before sending anything once the total time limit has passed", async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; return { ok: true, status: 200, body: null }; };
+  const result = await publishTo("https://example.test", baseConfig(), { fetchImpl, now: () => 1000, deadlineAt: 1000 });
+  assert.equal(calls, 0);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /total time limit/);
+});
+
+test("publishTo stops retrying when the total time limit passes between attempts", async () => {
+  let clock = 0;
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; return { ok: false, status: 503, text: async () => "busy" }; };
+  const sleep = async () => { clock += 5000; };
+  const result = await publishTo("https://example.test", baseConfig({ attempts: 5 }), { fetchImpl, sleep, now: () => clock, deadlineAt: 6000 });
+  assert.equal(calls, 2);
+  assert.match(result.error, /HTTP 503.*total time limit/);
+});
+
+test("an error never contains the response body, even if it echoes the key", async () => {
+  const bodies = [
+    ["401", 401, "invalid key: secret-key"],
+    ["403", 403, "Forbidden. You sent secret-key"],
+    ["503", 503, "upstream failed for secret-key"],
+  ];
+  for (const [label, status, text] of bodies) {
+    await withServer((req, res) => {
+      req.resume();
+      req.on("end", () => { res.writeHead(status); res.end(text); });
+    }, async (url) => {
+      const result = await publishTo(url, baseConfig({ attempts: 1 }), { sleep: async () => {} });
+      assert.equal(result.ok, false, label);
+      assert.ok(result.error.includes(`HTTP ${status}`), label);
+      assert.ok(!result.error.includes("secret-key"), `${label}: ${result.error}`);
+      assert.ok(!result.error.includes(text), label);
+    });
+  }
+});
+
+test("main never prints the key or a response body that echoes it", async () => {
+  const c = io();
+  const fetchImpl = async () => ({ ok: false, status: 401, text: async () => "bad key secret-key" });
+  const code = await main({
+    env: { BUILD_NUMBER_SYNC_URLS: "https://a.example", BUILD_NUMBER_SYNC_PAYLOAD: "{}", BUILD_NUMBER_SYNC_KEY: "secret-key" },
+    fetchImpl, sleep: async () => {}, ...c.collect,
+  });
+  assert.equal(code, 1);
+  assert.ok(!c.out.concat(c.err).join("\n").includes("secret-key"));
 });
 
 test("publishTo detects WAF/challenge HTML and does not retry", async () => {

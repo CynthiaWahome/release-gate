@@ -15,20 +15,31 @@
 //   - BUILD_NUMBER_SYNC_KEY_HEADER header name for the key (default: X-Build-Number-Key)
 //   - BUILD_NUMBER_SYNC_ATTEMPTS   retry attempts per URL (default: 3)
 //   - BUILD_NUMBER_SYNC_RETRY_MS   delay between retries in ms (default: 3000)
+//   - BUILD_NUMBER_SYNC_TIMEOUT_MS time limit for one request, including reading
+//                                  the response, in ms (default: 15000)
+//   - BUILD_NUMBER_SYNC_TOTAL_MS   time limit for the whole sync, all endpoints
+//                                  and retries, in ms (default: 120000)
 //
-// Retries on network errors and 5xx responses. Does not retry on 4xx
-// responses (including WAF challenge pages). Attempts every URL even if one
-// fails, then exits 1 if any failed. Never prints secret values.
+// Retries on network errors, timeouts and 5xx responses. Does not retry on 4xx
+// responses (including WAF challenge pages) or on a redirect. Attempts every URL
+// even if one fails, then exits 1 if any failed.
+//
+// Never prints secret values, and never prints a response body: a backend could
+// echo the key back in an error page. Redirects are never followed, so the key
+// can not be forwarded to another address, least of all over plain HTTP. Point
+// the URL at the final address. A trailing slash in a URL is kept as written.
 
 import { pathToFileURL } from "node:url";
 
 const USER_AGENT = "release-gate-build-number-sync/1.0";
 const DEFAULT_HEADER = "X-Build-Number-Key";
+const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_TOTAL_MS = 120_000;
 
 function splitUrls(raw) {
   return String(raw ?? "")
     .split(/[\s,]+/)
-    .map((value) => value.trim().replace(/\/+$/, ""))
+    .map((value) => value.trim())
     .filter(Boolean);
 }
 
@@ -53,7 +64,9 @@ export function parseConfig({ env = process.env } = {}) {
     if (url.protocol !== "https:") {
       throw new Error(`Refusing to send the build number sync key over ${url.protocol}//: ${value}`);
     }
-    const normalized = url.toString().replace(/\/$/, "");
+    // Keep the path and query exactly as written: "/sync/" and "/sync" can be
+    // different endpoints, and a query value may end in a slash.
+    const normalized = url.toString();
     if (!seen.has(normalized)) {
       seen.add(normalized);
       targets.push(normalized);
@@ -89,19 +102,68 @@ export function parseConfig({ env = process.env } = {}) {
     throw new Error("BUILD_NUMBER_SYNC_RETRY_MS must be a whole number of 0 or more.");
   }
 
-  return { skip: false, urls: targets, payload, key: String(key), header, attempts, retryMs };
+  const timeoutMs = Number(env.BUILD_NUMBER_SYNC_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS);
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
+    throw new Error("BUILD_NUMBER_SYNC_TIMEOUT_MS must be a whole number of 1 or more.");
+  }
+  const totalMs = Number(env.BUILD_NUMBER_SYNC_TOTAL_MS ?? DEFAULT_TOTAL_MS);
+  if (!Number.isSafeInteger(totalMs) || totalMs < 1) {
+    throw new Error("BUILD_NUMBER_SYNC_TOTAL_MS must be a whole number of 1 or more.");
+  }
+
+  return { skip: false, urls: targets, payload, key: String(key), header, attempts, retryMs, timeoutMs, totalMs };
+}
+
+// Reads the response body, but gives up when the request's time limit passes.
+// The limit covers the body too: a server that keeps sending bytes slowly would
+// otherwise keep the read open for ever, because each byte resets a body timer.
+function readBody(response, signal) {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new Error("timed out"));
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+    response.text().then(resolve, reject).finally(() => {
+      signal.removeEventListener("abort", onAbort);
+    });
+  });
+}
+
+function discard(response) {
+  response.body?.cancel?.().catch?.(() => {});
 }
 
 export async function publishTo(url, config, {
   fetchImpl = fetch,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  now = () => Date.now(),
+  deadlineAt = Infinity,
 } = {}) {
+  const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   let lastError;
   for (let attempt = 1; attempt <= config.attempts; attempt++) {
+    if (now() >= deadlineAt) {
+      return {
+        ok: false,
+        error: lastError
+          ? `${lastError}; the total time limit for the sync ran out`
+          : "the total time limit for the sync ran out before this endpoint was tried",
+      };
+    }
+
+    // One time limit per attempt, shared by the request and reading its body.
+    const signal = AbortSignal.timeout(timeoutMs);
+
     let response;
     try {
       response = await fetchImpl(url, {
         method: "POST",
+        // Never follow a redirect: it would carry the key to wherever the
+        // server points, including a plain HTTP address.
+        redirect: "manual",
+        signal,
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
@@ -111,7 +173,9 @@ export async function publishTo(url, config, {
         body: JSON.stringify(config.payload),
       });
     } catch (error) {
-      lastError = `network error: ${error.message}`;
+      lastError = signal.aborted
+        ? `timed out after ${timeoutMs} ms`
+        : `network error: ${error.message}`;
       if (attempt < config.attempts) {
         await sleep(config.retryMs);
         continue;
@@ -119,9 +183,34 @@ export async function publishTo(url, config, {
       return { ok: false, error: lastError };
     }
 
-    if (response.ok) return { ok: true };
+    if (response.ok) {
+      discard(response);
+      return { ok: true };
+    }
 
-    const body = await response.text().catch(() => "");
+    if (response.status >= 300 && response.status < 400) {
+      discard(response);
+      return {
+        ok: false,
+        error: `HTTP ${response.status}: the endpoint redirected, and redirects are not followed so the key is not forwarded. Use the final address in BUILD_NUMBER_SYNC_URLS.`,
+      };
+    }
+
+    let body;
+    try {
+      body = await readBody(response, signal);
+    } catch (error) {
+      discard(response);
+      lastError = signal.aborted
+        ? `HTTP ${response.status}, then timed out after ${timeoutMs} ms reading the response`
+        : `HTTP ${response.status}, then the response could not be read`;
+      if (attempt < config.attempts) {
+        await sleep(config.retryMs);
+        continue;
+      }
+      return { ok: false, error: lastError };
+    }
+
     if (isChallenge(body)) {
       return {
         ok: false,
@@ -129,12 +218,14 @@ export async function publishTo(url, config, {
       };
     }
 
-    const detail = String(body).slice(0, 300);
+    // The body is used only to spot a challenge page. It is never put in the
+    // error: a backend can echo the key back in a 401 page, and the error is
+    // printed to the job log.
     if (response.status >= 400 && response.status < 500) {
-      return { ok: false, error: `HTTP ${response.status}: ${detail}` };
+      return { ok: false, error: `HTTP ${response.status} (response body not shown)` };
     }
 
-    lastError = `HTTP ${response.status}: ${detail}`;
+    lastError = `HTTP ${response.status} (response body not shown)`;
     if (attempt < config.attempts) {
       await sleep(config.retryMs);
       continue;
@@ -164,10 +255,11 @@ export async function main({
   }
 
   out(`Publishing build number payload to ${config.urls.length} endpoint(s).`);
+  const deadlineAt = Date.now() + config.totalMs;
   const results = [];
   for (const url of config.urls) {
     out(`→ ${url}`);
-    const result = await publishTo(url, config, { fetchImpl, sleep });
+    const result = await publishTo(url, config, { fetchImpl, sleep, deadlineAt });
     if (result.ok) out("  ok");
     else err(`  failed: ${result.error}`);
     results.push({ url, ...result });
