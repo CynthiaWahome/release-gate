@@ -8,7 +8,7 @@ Asks Google Play for the highest `versionCode` it already knows about, so each a
 
 `get-play-version-code.mjs <packageName> [track]` looks at **every track** (internal, alpha, beta, production and any custom ones) and **every release** on them. It also reads **every uploaded app bundle** for the app, including one that no release uses any more. It prints one number: the highest `versionCode` found in either place. It prints `0` when the app has nothing on Play yet.
 
-Bundles matter because Play never accepts a `versionCode` it has already seen. A bundle that was uploaded and then dropped from its release is on no track, so reading tracks alone could return a number lower than one Play has already used. Google's page for the bundle list says it lists "all current Android App Bundles of the app and edit". Whether that includes a bundle that no release uses was **not tested against a real Play account**; taking the maximum of both lists can only make the number safer. A project that ships APKs instead of bundles needs the same read for APKs, which this add-on does not do.
+Bundles matter because Play never accepts a `versionCode` it has already seen. A bundle that was uploaded and then dropped from its release is on no track, so reading tracks alone could return a number lower than one Play has already used. Google's page for the bundle list says it lists "all current Android App Bundles of the app and edit". It does include one that no release uses: in a real run (2026-12-13) the bundle list returned `[1, 2]` while the only release held `2`. Taking the maximum of both lists means a dropped draft cannot make the number too low. A project that ships APKs instead of bundles needs the same read for APKs, which this add-on does not do.
 
 Because it reads Play's own record instead of a local counter, it stays correct even if someone uploads a build to Play by hand. Google Play rejects a bundle whose `versionCode` it has already seen, so a counter that drifts breaks the release.
 
@@ -76,9 +76,11 @@ The 25 tests check that the highest code is picked across tracks and releases, t
 
 I also broke the script four ways on purpose: taking the lowest code instead of the highest, no longer tolerating a 404, printing diagnostics to stdout, and never deleting the edit. Each made tests fail, and the script was restored afterwards.
 
-**Where it comes from:** a version-code lookup that ran against the real Google Play API in a live Android release pipeline, which shipped to Google Play with it. This copy is a rewrite for the template and has only run against a fake client.
+**Where it comes from:** a version-code lookup that ran against the real Google Play API in a live Android release pipeline, which shipped to Google Play with it. This copy is a rewrite for the template. Its tests use a fake client, and the script itself has also been run once against the real API (below).
 
-**New in this copy, never run against real Play:** the `edits.bundles.list` read, which the original did not have. It is there because Play never accepts a `versionCode` it has seen, even one that no release uses now. Whether the bundle list includes such a bundle is not confirmed.
+**Run against real Play once (2026-12-13):** in a first adoption, one app, the internal track, with a service account invited to that one app. It reported the highest version code of the existing release (2), read the uploaded bundles (`[1, 2]`, where only 2 is in a release), and the build used 3. The `edits.bundles.list` read is new compared with the original script, and it worked as intended in that run.
+
+**Not covered by that run:** other tracks, an app with no releases yet (the 404 path), and the permission-denied path.
 
 **Before you rely on it:** run it once against your real app, read the stderr output, and compare the number with the highest version code in Play Console.
 

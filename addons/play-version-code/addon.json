@@ -2,7 +2,7 @@
   "name": "play-version-code",
   "summary": "Ask Google Play for the highest existing versionCode so the next build can use one more.",
   "status": "experimental",
-  "tested": "fake",
+  "tested": "live",
   "requires": {
     "variables": {
       "ANDROID_PACKAGE_NAME": "The Android package name to look up, for example com.example.app. If you release several apps, map each app to its own package name."
